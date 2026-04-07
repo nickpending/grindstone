@@ -28,9 +28,12 @@ Inside the sandbox session:
 This will:
 1. Check for required tools (clang, libfuzzer-dev, afl++, symcc)
 2. Clone the quirc repository into `campaigns/quirc/source/`
-3. Generate an initial harness targeting quirc's public API
+3. Generate an initial harness targeting quirc's public API (via fuzz-expert agent)
 4. Create a git repository with the initial commit
-5. Run the experiment loop, automatically escalating fuzzer levels as coverage plateaus
+5. Run Level 1 (libFuzzer) experiment loop
+6. If coverage plateaus → escalate to Level 2 (AFL++ with custom mutators)
+7. If Level 2 plateaus → escalate to Level 3 (SymCC symbolic execution)
+8. Present final campaign summary with results across all levels
 
 ## Campaign Directory Structure
 
@@ -161,19 +164,28 @@ Agent-level operational log. Captures escalation decisions, diagnostic reasoning
 
 ## Architecture
 
-Three Claude Code artifacts work together:
+Four Claude Code artifacts work together:
 
 | Component | Type | Role |
 |-----------|------|------|
-| `.claude/commands/fuzz.md` | Orchestration Command | Entry point. Manages phases: toolchain check, campaign setup, harness generation, git init, experiment loop |
-| `.claude/skills/harness-writer/SKILL.md` | Forked Workflow (internal) | Analyzes target API, generates harness.c and compile.sh, tests compilation, creates seed corpus |
-| `.claude/skills/fuzz-loop/SKILL.md` | Pipeline (internal) | Runs Karpathy loop with automatic level escalation, manages all logging |
+| `.claude/commands/fuzz.md` | Orchestration Command | Entry point and level manager. Runs phases 1-8: toolchain, setup, harness gen, git init, Level 1, Level 2, Level 3, summary. Decides when to escalate by reading fuzz-loop results between levels. |
+| `.claude/skills/harness-writer/SKILL.md` | Forked Workflow (internal) | Analyzes target API, generates harness.c and compile.sh, tests compilation, creates seed corpus. Uses fuzz-expert agent. |
+| `.claude/skills/fuzz-loop/SKILL.md` | Workflow Router (internal) | Routes by LEVEL argument to level-specific reference files. Only loads current level's instructions — agent never sees other levels. |
+| `.claude/agents/fuzz-expert.md` | Custom Agent | Fuzzing domain expertise — harness construction, coverage analysis, crash triage, API surface identification. Used by harness-writer via `agent:` field. |
 
-Inter-skill contracts are fully specified:
+**Level isolation:** The `/fuzz` command invokes fuzz-loop once per level with a `LEVEL` argument. fuzz-loop loads only `references/level-<N>.md` for the current level. The agent cannot see escalation paths during Level 1 execution — this prevents premature escalation and forces the agent to maximize coverage at each level before moving on.
+
+**Level reference files:**
+- `fuzz-loop/references/level-1-libfuzzer.md` — mutational fuzzing experiment loop
+- `fuzz-loop/references/level-2-afl.md` — structure-aware fuzzing with custom mutators
+- `fuzz-loop/references/level-3-symcc.md` — symbolic execution for mathematical constraints
+
+**Inter-skill contracts:**
 - Binary name is always `fuzz_target`
 - harness-writer returns `STATUS: ok|error` for the command to parse
-- `/fuzz` command owns the initial git commit
-- fuzz-loop reads and evolves the harness through experiments
+- `/fuzz` command owns the initial git commit on main
+- `/fuzz` command manages level transitions based on fuzz-loop's Final Summary
+- fuzz-loop receives `LEVEL` argument and loads only that level's reference
 
 ## Troubleshooting
 
@@ -191,8 +203,34 @@ Inter-skill contracts are fully specified:
 
 ## More Information
 
-- **Proven pattern:** Generalized from `~/development/learning/quirc-fuzz/program.md` (369→593 coverage edges in 15 experiments)
+- **Proven pattern:** Generalized from `~/development/learning/quirc-fuzz/` (369→593 coverage edges, 98% of instrumented code, in 15 experiments)
 - **Karpathy autoresearch loop:** Structured hypothesis-observation-decision cycle per experiment
-- **Target-agnostic:** Works with any C/C++ library with a parseable API surface — no hardcoded target-specific code
+- **Target-agnostic:** Works with any C/C++ library — no hardcoded target-specific code
+- **Level isolation:** Agent only sees current level's instructions, preventing premature escalation
+- **Custom agent:** fuzz-expert agent brings fuzzing domain knowledge to harness generation
 
 For architecture and design details, see `CLAUDE.md`.
+
+## Project Structure
+
+```
+grindstone/
+├── .claude/
+│   ├── agents/
+│   │   └── fuzz-expert.md              # Fuzzing domain expert agent
+│   ├── commands/
+│   │   └── fuzz.md                     # /fuzz orchestrator (level manager)
+│   ├── skills/
+│   │   ├── harness-writer/
+│   │   │   └── SKILL.md               # Forked: API analysis + harness gen
+│   │   └── fuzz-loop/
+│   │       ├── SKILL.md               # Router: dispatches by LEVEL
+│   │       └── references/
+│   │           ├── level-1-libfuzzer.md  # Mutational fuzzing loop
+│   │           ├── level-2-afl.md        # Structure-aware + custom mutators
+│   │           └── level-3-symcc.md      # Symbolic execution
+│   └── settings.json                   # bypassPermissions: true
+├── campaigns/                          # Created per-target by /fuzz
+├── CLAUDE.md
+└── README.md
+```
