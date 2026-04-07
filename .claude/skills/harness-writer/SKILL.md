@@ -73,7 +73,7 @@ SOURCE_DIR: campaigns/<name>/source
    - Return 0
    - Comments explaining which functions are targeted and why
 
-2. **Structural reference:** Model the overall structure from `~/development/learning/quirc-fuzz/harness.c` but generalized for any C/C++ target (no quirc-specific code)
+2. **Structural reference:** Follow the standard libFuzzer harness pattern (init target, feed fuzzer bytes to API, cleanup) generalized for any C/C++ target
 
 ### Step 5: Write Compile Script
 
@@ -141,7 +141,7 @@ SEED_TYPE: format-aware|generic
 **On failure (after 3 compilation attempts):**
 ```
 STATUS: error
-REASON: <what failed — e.g., "Compilation failed: undefined reference to quirc_begin" or "No suitable functions found in API">
+REASON: <what failed — e.g., "Compilation failed: undefined reference to target_parse" or "No suitable functions found in API">
 ATTEMPTS: <N attempts made>
 ```
 
