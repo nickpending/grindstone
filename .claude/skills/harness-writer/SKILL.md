@@ -2,8 +2,9 @@
 name: harness-writer
 description: Generate initial libFuzzer harness for a C/C++ library. Internal skill for /fuzz command.
 context: fork
+agent: fuzz-expert
 user-invocable: false
-allowed-tools: Read, Glob, Grep, Bash(clang *), Bash(bash *), Write
+allowed-tools: Read, Glob, Grep, Bash(clang *), Bash(bash *), Bash(chmod *), Write
 ---
 
 # harness-writer

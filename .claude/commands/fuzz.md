@@ -5,81 +5,140 @@ argument-hint: <target-repo-or-path> [campaign-name]
 
 # /fuzz — Automated Fuzzing Campaign Orchestrator
 
-Automated fuzzing campaign framework for C/C++ libraries. Orchestrates harness generation, initial compilation, and multi-level experiment loop with automatic fuzzer escalation.
+Orchestrates the full fuzzing campaign lifecycle: toolchain setup, source fetching, harness generation, and multi-level experiment loop with automatic fuzzer escalation.
 
-**Important:** The initial git commit MUST happen after harness-writer succeeds and BEFORE fuzz-loop begins. If harness-writer returns `STATUS: error`, the campaign aborts immediately.
+**This command manages level transitions.** It invokes the fuzz-loop skill once per level, reads results, and decides whether to escalate. The fuzz-loop skill only sees the current level's instructions.
 
 **DO NOT MODIFY files in `campaigns/<target>/source/` — those are the target under test.**
 
 ## Phase 1: Toolchain Check
 
-**Goal:** Ensure required fuzzing tools are available inside the Docker Sandbox.
+**Goal:** Ensure required fuzzing tools are available.
 
-1. Check for clang: `command -v clang >/dev/null 2>&1` or install via `apt-get install -y clang`
-2. Check for libfuzzer: `command -v llvm-cov >/dev/null 2>&1` or install via `apt-get install -y libfuzzer-dev`
-3. Check for AFL++: `command -v afl-fuzz >/dev/null 2>&1` or install via `apt-get install -y afl++`
-4. Check for SymCC: `command -v symcc >/dev/null 2>&1`. If not found, document that Level 3 will be skipped in the campaign summary.
-5. Hard stop if clang and libfuzzer-dev cannot be made available.
-
-**Note on SymCC:** SymCC may require manual build from source on some systems. If apt install fails and SymCC is unavailable, log in the campaign's `operator.log`: "SymCC not available. Level 3 escalation will be skipped." and proceed.
+1. Check: `command -v clang && command -v llvm-cov`
+   - If missing: `apt-get update -qq && apt-get install -y -qq clang llvm libfuzzer-dev`
+2. Check: `command -v afl-fuzz`
+   - If missing: `apt-get install -y -qq afl++`
+3. Check: `command -v symcc`
+   - If missing: log "SymCC not available. Level 3 escalation will be skipped if needed."
+   - SymCC is optional — campaign proceeds without it.
+4. **Hard stop** if clang and libfuzzer-dev cannot be installed.
 
 ## Phase 2: Campaign Setup
 
-**Goal:** Create campaign directory structure and fetch/copy target source.
+**Goal:** Create campaign directory and fetch target source.
 
 1. Parse arguments:
-   - `$0` = target (required) — URL (starting with `http`) or local path
-   - `$1` = campaign name (optional) — default to `basename $0` with `.git` stripped
-2. Create directory structure:
+   - `$0` = target (required) — URL (starts with `http`) or local path
+   - `$1` = campaign name (optional) — defaults to `basename $0` with `.git` stripped
+2. Create structure:
    ```bash
-   mkdir -p campaigns/<name>/source
-   mkdir -p campaigns/<name>/corpus
-   mkdir -p campaigns/<name>/crashes
+   mkdir -p campaigns/<name>/source campaigns/<name>/corpus campaigns/<name>/crashes
    ```
 3. Fetch source:
-   - If `$0` starts with `http`: `git clone $0 campaigns/<name>/source/`
-   - If `$0` is a local path: `cp -r $0 campaigns/<name>/source/`
-4. Verify source directory is not empty. Hard stop if empty after clone/copy.
+   - URL: `git clone $0 campaigns/<name>/source/`
+   - Local path: `cp -r $0/* campaigns/<name>/source/`
+4. Verify: `ls campaigns/<name>/source/*.h campaigns/<name>/source/**/*.h 2>/dev/null`
+   - Hard stop if no header files found.
 
 ## Phase 3: Harness Generation
 
-**Goal:** Generate initial libFuzzer harness via harness-writer skill.
+**Goal:** Generate initial harness via harness-writer skill (forked, uses fuzz-expert agent).
 
-1. Invoke harness-writer with structured arguments:
+1. Invoke `harness-writer` skill:
    ```
    CAMPAIGN_DIR: campaigns/<name>
    SOURCE_DIR: campaigns/<name>/source
    ```
-2. Parse structured return from harness-writer (will contain `STATUS: ok` or `STATUS: error`)
-3. If `STATUS: error`: **HARD STOP** with message: "harness-writer failed after 3 retries. Campaign aborted. Check source directory for API availability."
-4. If `STATUS: ok`: Extract and log: `TARGETS`, `CORPUS_SIZE`, `SEED_TYPE`
+2. Parse return:
+   - `STATUS: ok` → proceed. Log targets and corpus size.
+   - `STATUS: error` → **HARD STOP.** "Harness generation failed. Campaign aborted."
 
 ## Phase 4: Initial Git Commit
 
-**Goal:** Create the initial commit on main branch before experiment loop.
+**Goal:** Create baseline commit on main before experiment loop.
 
-**This phase is owned by /fuzz, not by harness-writer or fuzz-loop.**
+**This phase is owned by /fuzz. Not harness-writer. Not fuzz-loop.**
 
-1. `cd campaigns/<name> && git init` (if not already initialized)
-2. `git add -A && git commit -m "Initial harness: <TARGETS from harness-writer>"`
-3. This creates the `main` branch with the initial commit. fuzz-loop will branch from this.
+```bash
+cd campaigns/<name>
+git init
+git add -A
+git commit -m "Initial harness: <TARGETS from harness-writer>"
+```
 
-## Phase 5: Experiment Loop
+## Phase 5: Level 1 — libFuzzer
 
-**Goal:** Invoke fuzz-loop skill to run the multi-level iterative fuzzing campaign.
+**Goal:** Run the Karpathy experiment loop with mutational fuzzing.
 
-1. Invoke fuzz-loop with structured arguments:
-   ```
-   CAMPAIGN_DIR: campaigns/<name>
-   TARGET: <name>
-   ```
-2. fuzz-loop runs until termination (20 experiments per level, 2 hours per level, or plateau detected).
+Invoke `fuzz-loop` skill:
+```
+CAMPAIGN_DIR: campaigns/<name>
+TARGET: <name>
+LEVEL: 1
+```
 
-## Phase 6: Summary
+When fuzz-loop returns, read its Final Summary from `experiments.log`:
+- **Stop reason: plateau or diminishing returns** → proceed to Phase 6 (escalate)
+- **Stop reason: 20 experiments or 2 hours** → proceed to Phase 6 (escalate)
+- **Stop reason: manual** → proceed to Phase 8 (summary)
 
-**Goal:** Present final campaign results.
+## Phase 6: Level 2 — AFL++ (if escalating)
+
+**Goal:** Run structure-aware fuzzing targeting the constraints that blocked Level 1.
+
+Check: is `afl-fuzz` available? If not, log deviation and skip to Phase 8.
+
+Invoke `fuzz-loop` skill:
+```
+CAMPAIGN_DIR: campaigns/<name>
+TARGET: <name>
+LEVEL: 2
+```
+
+When fuzz-loop returns, read its Final Summary:
+- **Stop reason: plateau** → proceed to Phase 7 (escalate to SymCC)
+- **Stop reason: 20 experiments or 2 hours** → proceed to Phase 7
+- **Stop reason: manual** → proceed to Phase 8
+
+## Phase 7: Level 3 — SymCC (if escalating)
+
+**Goal:** Run symbolic execution to solve mathematical constraints.
+
+Check: is `symcc` available? If not, log "SymCC unavailable. Level 3 skipped." and proceed to Phase 8.
+
+Invoke `fuzz-loop` skill:
+```
+CAMPAIGN_DIR: campaigns/<name>
+TARGET: <name>
+LEVEL: 3
+```
+
+When fuzz-loop returns, proceed to Phase 8.
+
+## Phase 8: Campaign Summary
+
+**Goal:** Present final results across all levels.
 
 1. Read `campaigns/<name>/results.csv`
-2. Count experiments per fuzzer level
-3. Extract final coverage, crash count, escalation history
-4. Present summary: "Campaign complete. N experiments across L levels. Coverage: X → Y edges. Crashes: Z."
+2. Read final summary sections from `campaigns/<name>/experiments.log`
+3. Read `campaigns/<name>/operator.log` for escalation history
+
+Present:
+```
+CAMPAIGN COMPLETE: <name>
+
+Levels run: <1 | 1→2 | 1→2→3>
+Total experiments: <N> (L1: <N1>, L2: <N2>, L3: <N3>)
+Coverage: <start> → <final> edges
+Crashes found: <N>
+Escalation history:
+  - Level 1: <stop reason> at experiment <N>
+  - Level 2: <stop reason> at experiment <N> (if run)
+  - Level 3: <stop reason> at experiment <N> (if run)
+
+Results: campaigns/<name>/results.csv
+Journal: campaigns/<name>/experiments.log
+Operator log: campaigns/<name>/operator.log
+Crashes: campaigns/<name>/crashes/
+```
