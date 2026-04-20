@@ -14,14 +14,15 @@ git checkout -b experiment-<N>
 
 ### 2. Modify harness.c
 
-Think about how to improve code coverage. Research directions:
+Think about how to improve code coverage. Research directions, roughly ordered by expected impact:
 
+- **Read the source code** — Before writing any harness change, read implementation files in `source/` to understand what specific input structures the code expects. Look for: magic numbers, format headers, checksum/CRC validation, length-prefixed fields, state machines, mathematical constraints (polynomial arithmetic, error correction codes). Understanding the target's internal expectations is the highest-leverage research direction — in practice, the biggest coverage gains come from understanding the target, not from clever mutation.
+- **Build domain-specific generators** — When you identify a structural constraint in the source (e.g., a checksum, a format header, an error correction code), implement the solution directly in the harness as a generator path. Compute the correct value and let the fuzzer explore the result space, rather than hoping mutation discovers valid inputs. Domain-specific generators consistently outperform mutation for structured formats.
 - **Variable input dimensions from fuzzer bytes** — Let the fuzzer control width/height or similar dimensional parameters via the first few input bytes
 - **Multiple API call sequences** — Chain different target function calls within the same harness
 - **Direct struct construction** — Bypass validation layers by constructing target structs directly from fuzzer bytes
 - **Boundary values** — Test zero-size, max-size, and edge case parameter values
 - **Multiple code paths** — Use input bytes as selectors to exercise different branches
-- **Read the source code** — When coverage stalls, read implementation files in `source/` to understand what specific input structures the code expects. Understanding the target's internal expectations is the highest-leverage research direction.
 
 ### 3. Compile
 
@@ -37,9 +38,14 @@ If compilation fails: diagnose, fix `harness.c`, retry (max 3 attempts). If stil
 mkdir -p crashes
 ./fuzz_target corpus/ crashes/ \
     -max_total_time=300 \
+    -rss_limit_mb=2048 \
     -print_final_stats=1 \
     2>&1 | tee run_output.txt
 ```
+
+**`-rss_limit_mb=2048`**: Prevents the fuzzer from consuming all container memory. If the sandbox has more or less RAM, adjust accordingly. Without this, libFuzzer can OOM-kill the entire container (exit code 137).
+
+**Do NOT pipe fuzzer output through `tail`, `head`, or `grep` during the run.** The `tee` command streams output to both the terminal and the file — let it stream. The operator needs to see coverage progress (`cov:`, `NEW`, `REDUCE`) in real time.
 
 ### 5. Measure Results
 
@@ -68,7 +74,7 @@ grep -E "cov:|#[0-9]+ DONE" run_output.txt | tail -5
 
 If KEEP:
 ```bash
-git add harness.c experiments.log results.csv operator.log
+git add harness.c experiments.log results.csv operator/fuzz-loop.log
 git commit -m "Experiment <N>: <description> — cov:<edges> crashes:<crashes>"
 git checkout main
 git merge experiment-<N>
@@ -97,14 +103,20 @@ Track consecutive experiments with no improvement:
 - Improvement >= 5 edges → reset both counters to 0
 
 **Plateau triggers:**
-- `consecutive_no_improvement >= 3` → STOP. Report plateau to `/fuzz` command.
+- `consecutive_no_improvement >= 3` → Enter RECOVERY phase before escalating:
+  1. Read source code in `source/` — identify the specific constraint blocking the remaining coverage
+  2. Diagnose: what input structure does the uncovered code expect? (format validation, checksum, mathematical constraint, state machine?)
+  3. Try one fundamentally different approach based on diagnosis — e.g., build a domain-specific generator that computes valid format structures, implement constraint math in the harness, construct valid protocol messages
+  4. Run one more experiment with this approach
+  5. If this experiment gains >= 5 edges → reset both counters to 0, continue loop
+  6. If this experiment gains < 5 edges → STOP. Report plateau to `/fuzz` command.
 - `consecutive_small_improvement >= 3` → try one fundamentally different approach. If the next experiment also gains < 5 edges → STOP. Report diminishing returns.
 
 ### 11. Termination
 
 Stop the loop and return results when ANY of these conditions is met:
 
-- **Plateau detected** (3 consecutive no-improvement experiments)
+- **Plateau detected** (3 consecutive no-improvement experiments + recovery attempt failed)
 - **Diminishing returns** (3 consecutive < 5 edge gains, plus one more attempt that also < 5)
 - **20 experiments completed** at this level
 - **2 hours elapsed** at this level

@@ -11,7 +11,7 @@ Runs the iterative fuzzer experiment loop. Iteratively improves `harness.c` agai
 ## $ARGUMENTS
 
 ```
-CAMPAIGN_DIR: campaigns/<name>
+CAMPAIGN_DIR: $CAMPAIGN_ROOT/<name>
 TARGET: <name>
 LEVEL: <1|2|3>
 ```
@@ -39,7 +39,9 @@ Parse `$ARGUMENTS` for `LEVEL`.
    ```
    experiment,timestamp,change_description,coverage_edges,corpus_size,crashes,total_execs,fuzzer_level,verdict
    ```
-5. Log to `operator.log`: "Level <LEVEL> started. Target: <TARGET>"
+5. Create directories if missing: `mkdir -p CAMPAIGN_DIR/operator CAMPAIGN_DIR/reports`
+6. Log to `operator/fuzz-loop.log`: "Level <LEVEL> started. Target: <TARGET>"
+6. If `CAMPAIGN_DIR/../learnings.md` exists, READ it. These are lessons from prior campaigns — techniques that worked, patterns that failed, and reusable insights. Apply relevant lessons to your experiment planning. Do not blindly copy techniques — assess whether they apply to this target's characteristics.
 
 ## Core Rules
 
@@ -85,7 +87,7 @@ Verdict: KEEP / DISCARD
 Reason: <specific justification>
 ```
 
-### operator.log
+### operator/fuzz-loop.log
 
 ```
 - [HH:MM] <agent note>
@@ -112,6 +114,6 @@ Key insight: <one sentence>
 Remaining uncovered: <what paths were not reached and why>
 ```
 
-Log to `operator.log`: "Level <L> complete. <stop reason>. Coverage: <N> edges."
+Log to `operator/fuzz-loop.log`: "Level <L> complete. <stop reason>. Coverage: <N> edges."
 
 Return results to `/fuzz` command.

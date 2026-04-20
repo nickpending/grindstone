@@ -11,7 +11,7 @@ AFL++ with custom mutators has plateaued. The remaining uncovered paths involve 
    - Error correction code validation
    - Cryptographic operations
    - Complex numerical conditions
-3. Log to `operator.log`:
+3. Log to `operator/fuzz-loop.log`:
    ```
    📌 ESCALATION: Level 2 → Level 3. Diagnosis: <mathematical constraint — e.g., GF(256) polynomial at line N of decode.c>
    ```
@@ -23,7 +23,7 @@ command -v symcc >/dev/null 2>&1
 ```
 
 **If SymCC is NOT available:**
-- Log to `operator.log`: "📌 DEVIATION: SymCC not available. Level 3 skipped."
+- Log to `operator/fuzz-loop.log`: "📌 DEVIATION: SymCC not available. Level 3 skipped."
 - STOP. Write Final Summary per SKILL.md. Return to `/fuzz` command with `symcc_available: false`.
 
 **If available:** proceed.

@@ -16,7 +16,7 @@ Before writing any code, understand WHY coverage stalled.
    - **State machine** — code transitions through states that require specific input sequences
    - **Mathematical constraint** — polynomial equations, error correction codes, hash functions
 
-4. Log diagnosis to `operator.log`:
+4. Log diagnosis to `operator/fuzz-loop.log`:
    ```
    📌 ESCALATION: Level 1 → Level 2. Diagnosis: <specific constraint and which source file/line>
    ```
@@ -135,6 +135,6 @@ When stopping: write Final Summary per SKILL.md, return to `/fuzz` command.
 
 ## Notes
 
-- Coverage numbers from AFL++ (`afl-showmap`) and libFuzzer (`cov:`) are measured differently. They are not directly comparable. Note this in `operator.log` at the start of Level 2.
+- Coverage numbers from AFL++ (`afl-showmap`) and libFuzzer (`cov:`) are measured differently. They are not directly comparable. Note this in `operator/fuzz-loop.log` at the start of Level 2.
 - The custom mutator is the key artifact. If it targets the wrong constraint, coverage won't improve. Re-diagnose if the first 3 experiments show no gain.
 - `harness.c` can still be improved at Level 2 — the mutator helps the fuzzer, the harness helps the coverage.

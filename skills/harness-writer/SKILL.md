@@ -13,9 +13,23 @@ Generates an initial libFuzzer harness targeting the attack surface of a C/C++ l
 ## $ARGUMENTS
 
 ```
-CAMPAIGN_DIR: campaigns/<name>
-SOURCE_DIR: campaigns/<name>/source
+CAMPAIGN_DIR: $CAMPAIGN_ROOT/<name>
+SOURCE_DIR: $CAMPAIGN_ROOT/<name>/source
 ```
+
+## Logging
+
+Throughout this process, maintain an operator log at `CAMPAIGN_DIR/operator/harness-writer.log`:
+
+```
+- [HH:MM] <agent note>
+- [HH:MM] 📌 DISCOVERY: <finding about target API or structure>
+- [HH:MM] 📌 DEVIATION: <why approach was modified>
+```
+
+Log: API surface assessment rationale, which functions were selected and why others were rejected, compilation failures and how they were diagnosed, seed corpus strategy decisions.
+
+Create the directory if it doesn't exist: `mkdir -p CAMPAIGN_DIR/operator`
 
 ## Process
 
@@ -124,7 +138,40 @@ SOURCE_DIR: campaigns/<name>/source
      - Write to `CAMPAIGN_DIR/corpus/`
      - Note in return status: `SEED_TYPE: generic` (vs. `format-aware`)
 
-### Step 8: Return Structured Result
+### Step 8: Write Report
+
+**Goal:** Capture the analysis and decisions as a persistent artifact.
+
+Create `mkdir -p CAMPAIGN_DIR/reports` if it doesn't exist.
+
+Write `CAMPAIGN_DIR/reports/harness-writer.md`:
+
+```markdown
+# Harness Generation Report
+
+## Target
+[Library name, language, brief description of what it does]
+
+## API Surface Analysis
+[Summary of header analysis: how many public functions found, how they were ranked]
+
+### Selected Targets
+[For each function targeted in the harness: name, signature, why it was selected, what tier]
+
+### Rejected Candidates
+[Functions considered but not targeted, with brief reasoning]
+
+## Harness Architecture
+[Description of the harness structure: how many paths, what each path does, how fuzzer bytes are mapped to inputs]
+
+## Seed Corpus Strategy
+[Format-aware or generic? What format was inferred? What seeds were created and why?]
+
+## Compilation
+[Attempts needed, any errors encountered and how they were resolved]
+```
+
+### Step 9: Return Structured Result
 
 **Goal:** Signal completion status for `/fuzz` command to parse.
 
