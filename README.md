@@ -1,78 +1,82 @@
-# Grindstone — Target-Agnostic Fuzzing Campaign Framework
+# Grindstone
 
-Grindstone automates iterative fuzzing campaign development for C/C++ libraries. It generalizes the Karpathy autoresearch loop to any target, with automatic escalation through three fuzzer tiers: libFuzzer (mutational) → AFL++ (structure-aware) → SymCC (symbolic execution).
+<div align="center">
 
-Grindstone identifies high-priority attack surfaces, generates initial harnesses, and runs a closed-loop experiment cycle that automatically escalates when coverage plateaus. The goal is to minimize the human time spent on harness scaffolding and repetitive fuzzer tuning.
+  **Autonomous fuzzing campaigns for C/C++ libraries**
 
-## Requirements
+  [GitHub](https://github.com/nickpending/grindstone) | [Issues](https://github.com/nickpending/grindstone/issues)
 
-- **Claude Code** with the Docker Sandbox plugin
-- **Docker Desktop** 29.x or later
-- **Internet access** for cloning target repositories
-- **No local toolchain required** — all fuzzing tools (clang, afl++, symcc) are installed inside the Docker Sandbox at campaign time
+  [![Status](https://img.shields.io/badge/Status-Alpha-orange?style=flat)](#status-alpha)
+  [![Runs in](https://img.shields.io/badge/Runs%20in-Docker%20Sandbox-2496ED?style=flat&logo=docker)](#docker-sandbox-required)
+  [![Built with](https://img.shields.io/badge/Built%20with-Claude%20Code-6B4E9B?style=flat)](https://claude.com/claude-code)
+  [![License](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-Grindstone is designed to run exclusively inside a Docker Sandbox. The `/fuzz` command invokes package installs and compiles untrusted third-party source — isolation is mandatory.
+</div>
 
-## Install
+---
 
-Grindstone ships three Claude Code components — a slash command, two skills, and one agent — that need to live in a working directory's `.claude/` tree or in user scope.
+**Grindstone** runs a closed-loop fuzzing workflow for C/C++ libraries: read the target's source, generate a harness, run experiments, escalate fuzzers when coverage stalls. It generalizes the Karpathy autoresearch pattern — hypothesis, experiment, keep or discard — into a multi-tier fuzzing pipeline that moves from libFuzzer to AFL++ to SymCC without operator intervention.
 
-### Option A: Manual install (recommended)
+The goal is to remove the repetitive parts of fuzzing (harness scaffolding, compiler flag tuning, coverage diffing, plateau detection) so the operator can focus on triage and research questions.
 
-Pick a working directory where you want to run campaigns from. Clone the source somewhere else, then symlink the components into your working dir's `.claude/`:
+## Status: Alpha
+
+This is early software. The core workflow — harness generation, Level 1 libFuzzer loop, Level 2 AFL++ escalation — has been proven on real targets. Level 3 SymCC integration is best-effort and skipped when SymCC isn't installable. Expect rough edges.
+
+## ✨ What It Does
+
+- 🔬 **Autonomous harness generation** — a `fuzz-expert` agent reads target headers, selects the attack surface, and writes `harness.c` + `compile.sh`
+- 🔁 **Karpathy autoresearch loop** — each experiment proposes a change, measures coverage delta, and keeps or discards based on evidence
+- 📈 **Three-tier escalation** — libFuzzer → AFL++ with custom mutators → SymCC symbolic execution, driven by plateau detection
+- 🧱 **Level isolation** — the agent only sees the current fuzzer tier's instructions, preventing premature escalation
+- 🐳 **Docker Sandbox isolation** — `--dangerously-skip-permissions` lives inside a container, never on your host
+- 📦 **XDG-respecting data layout** — campaigns land in `$XDG_DATA_HOME/grindstone/campaigns`, never in the source tree
+- 🎯 **Target-agnostic** — no hardcoded target knowledge; works on any C/C++ library with a public API
+- ⏸️ **Resume-aware** — re-invoking `/fuzz` on an existing campaign picks up where it left off
+
+## 🎬 Quick Start
+
+### Requirements
+
+- [Claude Code](https://claude.com/claude-code) with the Docker Sandbox plugin
+- Docker Desktop 29.x or later
+- Internet access (to clone target repositories)
+
+No local C/C++ toolchain required — clang, AFL++, and SymCC are installed inside the sandbox at campaign time.
+
+### Install
+
+Grindstone runs out of a dedicated working directory. The repo is the source of truth; the working directory is where campaigns are launched from. `install.sh` wires the two together.
 
 ```bash
-# 1. Clone grindstone source
+# Clone the source
 git clone https://github.com/nickpending/grindstone.git ~/src/grindstone
+cd ~/src/grindstone
 
-# 2. Create a working directory for fuzzing sessions
-mkdir -p ~/fuzzing && cd ~/fuzzing
-
-# 3. Symlink components into the working dir
-mkdir -p .claude
-ln -s ~/src/grindstone/commands .claude/commands
-ln -s ~/src/grindstone/skills   .claude/skills
-ln -s ~/src/grindstone/agents   .claude/agents
+# Create a working directory (path is yours to choose)
+./install.sh ~/fuzzing
 ```
 
-Symlinks mean edits in `~/src/grindstone/` reflect live. Use `cp -r` instead if you want a detached copy.
+The installer creates `~/fuzzing/.claude/` with symlinks to the source repo's `commands/`, `skills/`, and `agents/`. Edits in the source reflect live. Install as many working directories as you want — they all point back to the same source.
 
-### Option B: Install with Kit (for Kit users)
-
-If you use [Kit](https://github.com/nickpending/kit) for component management:
-
-```bash
-kit use grindstone --dir ~/fuzzing
-```
-
-## Quick Start
-
-From your working directory, launch Claude Code in a Docker Sandbox:
+### Run
 
 ```bash
 cd ~/fuzzing
 docker sandbox run claude . -- --dangerously-skip-permissions
 ```
 
-Inside the sandbox session:
+Inside the sandbox:
 
 ```bash
 /fuzz https://github.com/dlbeer/quirc
 ```
 
-This will:
-1. Check for required tools (clang, libfuzzer-dev, afl++, symcc) and install what's missing
-2. Clone the quirc repository into `$CAMPAIGN_ROOT/quirc/source/`
-3. Generate an initial harness targeting quirc's public API (via fuzz-expert agent)
-4. Create a git repository with the initial commit
-5. Run Level 1 (libFuzzer) experiment loop
-6. If coverage plateaus → escalate to Level 2 (AFL++ with custom mutators)
-7. If Level 2 plateaus → escalate to Level 3 (SymCC symbolic execution)
-8. Present final campaign summary with results across all levels
+This fetches the target, generates a harness, runs Level 1, escalates to Level 2 if coverage plateaus, and writes a final report.
 
-## Campaign Data Location
+## 📂 Campaign Data Location
 
-Campaign artifacts never touch the grindstone source tree. They land in an XDG data directory:
+Campaign artifacts never touch the grindstone source tree. They land under XDG:
 
 ```
 $CAMPAIGN_ROOT = ${XDG_DATA_HOME:-$HOME/.local/share}/grindstone/campaigns
@@ -82,181 +86,132 @@ Per-campaign layout:
 
 ```
 $CAMPAIGN_ROOT/<target>/
-├── source/                # Target library source code (read-only to harnesses)
+├── source/                # Target library source (read-only to harnesses)
 ├── harness.c              # Fuzzer entry point (iteratively improved)
-├── compile.sh             # Clang compilation command (output: fuzz_target)
+├── compile.sh             # Clang compilation command
 ├── fuzz_target            # Compiled binary (always this name)
 ├── corpus/                # Seed test cases (grown during fuzzing)
 ├── crashes/               # Crashing inputs and minimized crash files
 ├── results.csv            # Machine-readable metrics per experiment
 ├── experiments.log        # Detailed research journal
 ├── operator/              # Agent-level notes and escalation decisions
-├── reports/               # Campaign report written at completion
-└── custom_mutator.c       # AFL++ custom mutator (created at Level 2 escalation)
+├── reports/               # Final campaign report
+└── custom_mutator.c       # AFL++ custom mutator (Level 2 only)
 ```
 
-Cross-campaign learnings are accumulated in `$CAMPAIGN_ROOT/learnings.md` and read by fuzz-loop at the start of each new campaign.
+Cross-campaign learnings accumulate in `$CAMPAIGN_ROOT/learnings.md` and are read by `fuzz-loop` at the start of each new campaign.
 
-## Three-Level Fuzzer Escalation
+## 🔼 Three-Level Fuzzer Escalation
 
-Grindstone automatically progresses through three fuzzer levels based on coverage plateau detection:
+Escalation is driven by coverage plateau detection, not fixed thresholds. The agent must observe a real stall before moving up a tier.
 
-### Level 1: libFuzzer (Mutational Fuzzing)
+### Level 1 — libFuzzer (Mutational)
 
-Entry point. Mutates input bytes randomly to discover new code paths.
+Entry point. Random byte mutation to discover new code paths.
 
-- Time per experiment: 5 minutes
-- Termination: 3 consecutive experiments with no coverage improvement, OR 20 experiments, OR 2 hours
-- Trigger escalation: Coverage plateaus (no improvement for 3 consecutive experiments)
+- 5 minutes per experiment
+- Terminates on: 3 consecutive experiments with no coverage gain, OR 20 experiments, OR 2 hours
+- Escalates to Level 2 on plateau
 
-### Level 2: AFL++ with Custom Mutators (Structure-Aware Fuzzing)
+### Level 2 — AFL++ with Custom Mutators (Structure-Aware)
 
-Automatic escalation when Level 1 plateaus. The agent diagnoses the specific constraint blocking coverage (magic numbers, checksums, format requirements) and writes a custom mutator targeting that constraint.
+Auto-escalated when Level 1 plateaus. The agent diagnoses the specific constraint blocking coverage (magic numbers, checksums, format validation) and writes a custom mutator targeting it.
 
-- Requires: Diagnosis of why coverage stalled (reads source code, identifies constraints)
-- Compilation: Uses `afl-clang-fast` and compiles custom mutator to `.so`
-- Execution: `afl-fuzz` with `-DAFL_CUSTOM_MUTATOR_ONLY=1` to use only custom mutations
-- Coverage measurement: `afl-showmap`
-- Same termination rules as Level 1
-- Trigger escalation: Level 2 plateau (3 consecutive no-improvement), OR 20 experiments, OR 2 hours
+- Reads source code to identify the blocking constraint before writing the mutator
+- Compiled with `afl-clang-fast`; mutator compiled to `.so`
+- Runs `afl-fuzz` with `-DAFL_CUSTOM_MUTATOR_ONLY=1`
+- Coverage measured via `afl-showmap`
 
-### Level 3: SymCC (Symbolic Execution)
+### Level 3 — SymCC (Symbolic Execution)
 
-Advanced escalation triggered by Level 2 plateau or explicit mathematical constraints. Solves path constraints algebraically to generate inputs that exercise mathematically constrained code paths.
+Advanced escalation for mathematical constraints (hash functions, CRC, polynomial equations). SymCC instruments the harness with symbolic execution and solves path constraints algebraically.
 
-- Requires: Diagnosis of mathematical constraints (hash functions, CRC, polynomial equations)
-- Execution: SymCC compiles the harness with symbolic execution instrumentation and generates inputs by solving constraints
-- Availability: If SymCC is not available in the Docker Sandbox, Level 3 is skipped and the campaign writes a Final Summary at Level 2
-- Same termination rules: 20 experiments or 2 hours at Level 3
-- Campaign end: Final Summary written, campaign complete
+- Skipped gracefully if SymCC isn't installable in the sandbox image
+- Same termination rules as prior tiers
 
-## Reading Results
+## 📊 Reading Results
 
-### results.csv
-
-Machine-readable metrics. One row per experiment (including DISCARD experiments).
-
-Header: `experiment,timestamp,change_description,coverage_edges,corpus_size,crashes,total_execs,fuzzer_level,verdict`
-
-Columns:
-- `experiment`: Row number (1-indexed)
-- `timestamp`: ISO 8601 completion time
-- `change_description`: What was modified in the harness
-- `coverage_edges`: Coverage edges discovered in this run
-- `corpus_size`: Number of test cases accumulated
-- `crashes`: Cumulative unique crashes found
-- `total_execs`: Total fuzzer executions this run
-- `fuzzer_level`: 1=libFuzzer, 2=AFL++, 3=SymCC
-- `verdict`: KEEP (kept the change) or DISCARD (reverted the change)
-
-### experiments.log
-
-Detailed research journal. Each experiment is a section with hypothesis, results, observations, and decision.
+**`results.csv`** — one row per experiment:
 
 ```
-## Experiment 1 (Level 1)
-Date: 2026-04-06T14:22:34Z
-
-### Change
-Variable image dimensions from fuzzer input
-
-### Hypothesis
-Fixed dimensions limit grid size exploration. By deriving width and height from fuzzer bytes,
-we can explore more of identify.c's dimension-handling code.
-
-### Results
-Coverage edges: 248 (delta: +0 baseline)
-Corpus size: 15
-Crashes: 0
-Total execs: 14523
-
-### Observation
-Coverage is exactly baseline — the change didn't increase paths.
-
-### Decision
-Verdict: KEEP
-Reason: No regression and minimal code change. Foundation for subsequent experiments.
+experiment,timestamp,change_description,coverage_edges,corpus_size,crashes,total_execs,fuzzer_level,verdict
+1,2026-04-06T14:22:34Z,Variable input dimensions,248,15,0,14523,1,KEEP
+2,2026-04-06T14:28:45Z,Multiple decode attempts,256,18,0,15012,1,KEEP
 ```
 
-### operator/ logs
+**`experiments.log`** — one section per experiment with hypothesis, results, observation, and KEEP/DISCARD decision. This is the research journal.
 
-Agent-level operational logs. Capture escalation decisions, diagnostic reasoning, and deviations from normal behavior.
+**`operator/`** — agent-level log. Captures escalation decisions, diagnostic reasoning, and deviations from normal flow:
 
 ```
 - [14:22] Campaign started. Level 1 (libFuzzer). Target: quirc
-- [14:47] 📌 ESCALATION: Level 1 → Level 2. Coverage plateaued at 593 edges after 3 consecutive no-improvement experiments (exp 12-14).
-- [14:48] 📌 DISCOVERY: Source analysis reveals QR finder pattern (0x1F1F1F1F) required in header. Custom mutator needed.
+- [14:47] 📌 ESCALATION: Level 1 → Level 2. Coverage plateaued at 593 edges after 3 consecutive no-improvement experiments.
+- [14:48] 📌 DISCOVERY: QR finder pattern (0x1F1F1F1F) required in header. Custom mutator needed.
 - [15:13] 📌 ESCALATION: Level 2 → Final Summary. AFL++ finder-pattern mutator made only +2 edge gain in 5 experiments.
 ```
 
-## Docker Sandbox Required
+## 🐳 Docker Sandbox Required
 
-**Grindstone is launched with `--dangerously-skip-permissions`.** That flag bypasses all Claude Code safety prompts — the `/fuzz` command autonomously clones third-party repositories, installs apt packages, compiles and runs untrusted code, and writes arbitrary files under `$CAMPAIGN_ROOT`.
+Grindstone runs with `--dangerously-skip-permissions`. That flag bypasses all Claude Code safety prompts — `/fuzz` autonomously clones third-party repositories, installs apt packages, compiles and runs untrusted code, and writes arbitrary files under `$CAMPAIGN_ROOT`.
 
-**NEVER run `/fuzz` outside a Docker Sandbox.** Running `claude --dangerously-skip-permissions` on your host grants those capabilities to your user account. Inside the sandbox, the blast radius is confined to the container.
+**Never run `/fuzz` outside a Docker Sandbox.** Running `claude --dangerously-skip-permissions` on your host grants those capabilities to your user account. Inside the sandbox, blast radius is confined to the container.
 
-## Architecture
+## 🏗️ Architecture
 
-Four Claude Code artifacts work together:
+Four Claude Code artifacts compose the pipeline:
 
 | Component | Type | Role |
 |-----------|------|------|
-| `commands/fuzz.md` | Orchestration Command | Entry point and level manager. Runs phases 1-8: toolchain, setup, harness gen, git init, Level 1, Level 2, Level 3, summary. Decides when to escalate by reading fuzz-loop results between levels. |
-| `skills/harness-writer/` | Forked Workflow (internal) | Analyzes target API, generates harness.c and compile.sh, tests compilation, creates seed corpus. Uses fuzz-expert agent. |
-| `skills/fuzz-loop/` | Workflow Router (internal) | Routes by LEVEL argument to level-specific reference files. Only loads current level's instructions — agent never sees other levels. |
-| `agents/fuzz-expert.md` | Custom Agent | Fuzzing domain expertise — harness construction, coverage analysis, crash triage, API surface identification. Used by harness-writer via `agent:` field. |
+| `commands/fuzz.md` | Orchestration Command | Entry point and level manager. Runs phases 0-8: resume check, toolchain, setup, harness gen, git init, Level 1, Level 2, Level 3, summary. |
+| `skills/harness-writer/` | Forked Workflow | Analyzes target API, generates `harness.c` + `compile.sh`, tests compilation, builds seed corpus. Uses `fuzz-expert` agent. |
+| `skills/fuzz-loop/` | Workflow Router | Routes by `LEVEL` argument to level-specific reference files. Loads only the current tier's instructions. |
+| `agents/fuzz-expert.md` | Custom Agent | Fuzzing domain expertise — harness construction, coverage analysis, crash triage, API surface identification. |
 
-**Level isolation:** The `/fuzz` command invokes fuzz-loop once per level with a `LEVEL` argument. fuzz-loop loads only `references/level-<N>.md` for the current level. The agent cannot see escalation paths during Level 1 execution — this prevents premature escalation and forces the agent to maximize coverage at each level before moving on.
-
-**Level reference files:**
-- `skills/fuzz-loop/references/level-1-libfuzzer.md` — mutational fuzzing experiment loop
-- `skills/fuzz-loop/references/level-2-afl.md` — structure-aware fuzzing with custom mutators
-- `skills/fuzz-loop/references/level-3-symcc.md` — symbolic execution for mathematical constraints
+**Level isolation.** `/fuzz` invokes `fuzz-loop` once per level with a `LEVEL` argument. `fuzz-loop` loads only `references/level-<N>.md` for the current tier. The agent cannot see escalation paths during Level 1 — this prevents premature escalation and forces coverage maximization at each level.
 
 **Inter-skill contracts:**
 - Binary name is always `fuzz_target`
-- harness-writer returns `STATUS: ok|error` for the command to parse
-- `/fuzz` command owns the initial git commit on main (inside `$CAMPAIGN_ROOT/<name>/`)
-- `/fuzz` command manages level transitions based on fuzz-loop's Final Summary
-- fuzz-loop receives `LEVEL` argument and loads only that level's reference
+- `harness-writer` returns `STATUS: ok|error` for the command to parse
+- `/fuzz` owns the initial git commit on main (inside `$CAMPAIGN_ROOT/<name>/`)
+- `/fuzz` manages level transitions based on `fuzz-loop`'s Final Summary
+- `fuzz-loop` receives `LEVEL` and loads only that tier's reference
 
-## Troubleshooting
+## 🛠️ Troubleshooting
 
 **Campaign aborts with "harness-writer failed"**
-The generated harness didn't compile after 3 retries. Check the target's API — the library may not have a straightforward fuzzer-friendly entry point.
+The generated harness didn't compile after 3 retries. The target may not have a straightforward fuzzer-friendly entry point. Check `reports/harness-writer.md` for the agent's diagnosis.
 
 **Level 2 escalation doesn't happen**
-Coverage is not plateauing yet. The loop requires 3 consecutive experiments with zero coverage improvement to escalate. Keep iterating.
+Coverage isn't plateauing yet. The loop requires 3 consecutive experiments with zero coverage improvement. Keep iterating.
 
-**SymCC not available message**
-SymCC may not be in apt repositories in the Docker Sandbox image. The campaign will skip Level 3 and write a Final Summary. Level 1 and 2 still run.
+**SymCC not available**
+SymCC isn't always in apt repositories inside the sandbox image. The campaign skips Level 3 and writes a Final Summary. Levels 1 and 2 still run normally.
 
 **Crash triage takes a long time**
-Crash minimization and reproduction with ASan is intentionally prioritized over coverage improvement. If crashes are found, the agent spends time analyzing them before continuing.
+Crash minimization and ASan reproduction are intentionally prioritized over coverage. If crashes are found, the agent spends time analyzing them before continuing experiments.
 
-## Project Structure
+## 📁 Project Structure
 
 ```
 grindstone/
 ├── agents/
-│   └── fuzz-expert.md              # Fuzzing domain expert agent
+│   └── fuzz-expert.md
 ├── commands/
-│   └── fuzz.md                     # /fuzz orchestrator (level manager)
+│   └── fuzz.md                        # /fuzz orchestrator
 ├── skills/
 │   ├── harness-writer/
-│   │   └── SKILL.md                # Forked: API analysis + harness gen
+│   │   └── SKILL.md                   # API analysis + harness gen
 │   └── fuzz-loop/
-│       ├── SKILL.md                # Router: dispatches by LEVEL
+│       ├── SKILL.md                   # Router: dispatches by LEVEL
 │       └── references/
-│           ├── level-1-libfuzzer.md   # Mutational fuzzing loop
-│           ├── level-2-afl.md         # Structure-aware + custom mutators
-│           └── level-3-symcc.md       # Symbolic execution
+│           ├── level-1-libfuzzer.md
+│           ├── level-2-afl.md
+│           └── level-3-symcc.md
+├── install.sh                         # Bootstrap a working directory
 ├── LICENSE
 └── README.md
 ```
 
-Campaign data lives outside the source tree, under `${XDG_DATA_HOME:-$HOME/.local/share}/grindstone/campaigns/`.
-
-## License
+## 📜 License
 
 MIT — see [LICENSE](./LICENSE).
