@@ -24,6 +24,7 @@ config/secrets.*
 *.dump
 data/
 backups/
+campaigns/
 .vscode/
 .idea/
 *.iml
